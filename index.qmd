@@ -1,0 +1,216 @@
+---
+title: "woylier"
+subtitle: "<font color='black'> Frame-to-frame interpolation for high-dimensional data visualization </font> <br> <br> <br>**Ursula Laa** <br> BOKU University, Vienna <br> <br> <font color='black'>work with Zoljargal Batsaikhan and Di Cook </font> "
+format:
+  revealjs:
+    theme: [default, 'boku.scss']
+    scrollable: true
+    slide-number: true
+    code-line-numbers: false
+    reference-location: document
+    preview-links: auto
+    logo: 'BOKU_2024.png'
+    footer: "uschilaa.github.io/statistiktage25"
+    # embed-resources: true
+    chalkboard:
+      buttons: false
+---
+
+## Background
+
+
+- **Projection pursuit** is looking for *optimal* linear projections of a multivariate distribution.
+- The optimal view is selected by maximizing an index function that describes how interesting each projection is, a **projection pursuit index**.
+- The **guided tour** embeds the optimization into a tour visualization that animates the interpolated path from a starting projection to the optimal view.
+- We use **geodesic interpolation** to move along the shortest path between planes and to avoid within-plane rotation.
+
+
+
+## Example
+
+Optimize for projections that separate known groups
+
+:::: {.panel-tabset}
+
+### Tour visualization
+
+```{r}
+#| eval: false
+#| echo: false
+# Code to make the plots
+render_gif(p_tidy_std[,-1],
+           guided_tour(lda_pp(p_tidy_std$species)),
+           display_xy(
+             axes="bottomleft", cex=2.5,
+             col = p_tidy_std$species),
+           gif_file = "gifs/penguins.gif",
+           start = basis_random(4, 2),
+           apf = 1/60,
+           frames = 1500,
+           width = 500,
+           height = 400)
+
+```
+
+
+![](gifs/penguins.gif){width=500 fig-align="center"}
+
+### Demo code
+
+```{r eval=FALSE, echo=TRUE}
+library(tourr)
+library(tidyverse)
+library(palmerpenguins)
+
+# prepare the data
+p_tidy <- penguins |>
+  select(species, bill_length_mm:body_mass_g) |>
+  rename(bl=bill_length_mm,
+         bd=bill_depth_mm,
+         fl=flipper_length_mm,
+         bm=body_mass_g) |>
+  na.omit()
+p_tidy_std <- p_tidy |>
+  mutate_if(is.numeric, function(x) (x-mean(x))/sd(x))
+
+# run the animation with tourr
+animate_xy(p_tidy_std[,-1],
+           guided_tour(lda_pp(p_tidy_std$species)),
+           col = p_tidy_std$species)
+```
+
+:::
+
+## Motivation
+
+We can define an index function that is looking for functional dependence in the data. However, the index value will be sensitive to the basis defining the plane:
+
+![](images/splines2d-static-1.png){width=99%} 
+
+
+
+## Frame-to-frame interpolation
+
+If we want to optimize such an index in the guided tour we need to make sure we are interpolating to the exact basis selected.
+
+Different algorithms for the interpolation between frames are described in [Buja et al. (2005)](https://doi.org/10.1016/S0169-7161(04)24014-7), here we will work with Givens rotations.
+
+**Notation**: Data is projected from $p$ dimensions onto $d=2$ dimensions. A frame $F$, an orthonormal $p\times d$ matrix, defines a projection. The interpolation defines a sequence of frames between a starting frame $F_a$ and a target frame $F_z$.
+
+## Givens rotations
+
+In general a rotation by an angle $\theta$ within a plane is described by the matrix
+
+$$ \begin{bmatrix}\cos \theta &-\sin \theta \\\sin \theta &\cos \theta \end{bmatrix} $$
+
+and a Givens rotation is defined between two selected variables.
+
+For any vector within a matrix we can use a Givens rotation in the $(i,j), i\neq j$, plane to zero out the $i$-th coordinate.
+
+## Givens interpolation
+
+The interpolation is performed in two steps:
+
+- A **preprojection step** is formulating the problem such that Givens rotations can be applied directly for the interpolation.
+- The **interpolation step** computes the relevant rotation angles and then devides the rotation into small steps for viewing.
+
+## Preprojection
+
+We first identify the subspace we are traversing when moving from $F_a$ to $F_z$, and this defines a $p\times2d$ *preprojection basis*
+$$B = (F_a, F_\ast)$$
+with $F_\ast$ the component of $F_z$ that is orthogonal on $F_a$. Using $B$ we can rephrase the problem as
+
+- express frames as $F_a = BW_a$ and $F_z=BW_z$
+- $W_a$ is a $2d\times d$ matrix of $0$'s and $1$'s
+- Givens rotations can be used to transform $W_z$ to $W_a$
+
+## Givens interpolation
+
+We compute the sequence of Givens rotations such that
+
+$$ W_a = R_m(\theta_m) ... R_2(\theta_2)R_1(\theta_1)W_z$$
+where $m = \sum_{k=1}^d (2d - k)$ so for $d=2$ we need $m=5$ Givens rotations.
+
+To interpolate from the starting to the target frame we then need to invert the rotations:
+
+$$R(\theta) = R_1(-\theta_1) ... R_m(-\theta_m), \    W_z = R(\theta)W_a$$
+
+## Givens interpolation
+
+Finally the individual angles $\theta_k$ are broken into the interpolation steps, where the number of steps is chosen based on the angular distance between $F_a$ and $F_z$ for fixed rotation speed.
+
+At each interpolation step $t$ we reconstruct the frame as $F_t = BW_t$ and use the frame to project the data distribution for the display.
+
+The projected data at step $t$ is then given by
+
+$$Y_t = X F_t.$$
+
+
+
+## Implementation
+
+Givens interpolation is implemented in the `woylier` package and can be used with functions in `tourr`.
+
+```{r}
+#| eval: false
+#| echo: false
+# Code to make the plots
+set.seed(158)
+base1 <- tourr::orthonormalise(tourr::basis_random(6, d=2))
+base2 <- matrix(c(0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1), ncol=2, byrow=T)
+data("sine_curve")
+render_gif(sine_curve, planned_tour(list(base1, base2)), tourr::display_xy(), gif_file = "gifs/sine_geo.gif",
+                      apf = 1/80,
+           frames = 1500,
+           width = 500,
+           height = 400)
+
+
+render_gif(sine_curve, planned_tour_givens(list(base1, base2)), tourr::display_xy(), gif_file = "gifs/sine_givens.gif",
+                      apf = 1/60,
+           frames = 1500,
+           width = 500,
+           height = 400)
+```
+
+
+<div style="display: flex; justify-content: center; align-items: flex-start; gap: 20px;">
+
+<div style="text-align: center;">
+  <img src="gifs/sine_geo.gif" alt="Geodesic interpolation" style="width: 95%;">
+  <p style="font-size: 0.9em; margin-top: 5px;">Geodesic interpolation</p>
+</div>
+
+<div style="text-align: center;">
+  <img src="gifs/sine_givens.gif" alt="Givens interpolation" style="width: 95%;">
+  <p style="font-size: 0.9em; margin-top: 5px;">Givens interpolation</p>
+</div>
+
+</div>
+
+## Application in the guided tour
+
+We examine cross-currency rates in the first few months of the COVID pandemic, where in March 2020 we see some clear patterns:
+
+![](images/currency-1.png){width=99%} 
+
+## Application in the guided tour
+
+Final views obtained with geodesic optimization (left), random search with geodesic interpolation (middle) and random search with Givens interpolation (right).
+
+![](images/rates_tour_geodesic_final.png){width=32%} 
+![](images/rates_tour_better_final.png){width=32%} 
+![](images/rates_tour_givens_final.png){width=32%} 
+
+Blue points are observations in March 2020.
+
+## Application in the guided tour
+
+![](images/rates-ferrn-1.png){width=60% fig-align="center"} 
+
+## Summary
+
+- Givens interpolation was implemented for projections onto $d=1,2$ dimensions, this could be generalized further to higher-dimensional projections.
+- The guided tour can be used to search for functional dependence when using Givens interpolation during the optimization.
+- The Givens interpolation can also be used to animate a tour path where pre-defined frames should be visited.
+- For details on the implementation and application see the [preprint](https://doi.org/10.48550/arXiv.2311.08181) and `woylier` package documentation.
